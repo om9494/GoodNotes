@@ -121,7 +121,7 @@ h1, h2, p { margin-top: 0; }
 .editor-actions .icon-button { width: 32px; height: 32px; }
 .editor-actions .is-pinned { color: #805fca; background: #f3effb; }
 .menu-wrap { position: relative; }
-.note-menu { position: absolute; top: 38px; right: 0; z-index: 2; background: white; min-width: 140px; border: 1px solid #eceaf0; padding: 5px; border-radius: 8px; box-shadow: 0 8px 24px #1c173018; }
+.note-menu { position: absolute; top: 38px; right: 0; z-index: 2; background: white; min-width: 180px; border: 1px solid #eceaf0; padding: 5px; border-radius: 8px; box-shadow: 0 8px 24px #1c173018; }
 .note-menu button { width: 100%; display: flex; align-items: center; gap: 8px; border: 0; border-radius: 5px; background: transparent; padding: 9px; font-size: 10px; cursor: pointer; }
 .note-menu button:hover { background: #fff1ef; }
 .danger-action { color: #bb5148; }
