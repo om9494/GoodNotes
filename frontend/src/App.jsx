@@ -13,6 +13,7 @@ import {
   Heart,
   Lightbulb,
   Menu,
+  Moon,
   MoreHorizontal,
   Paperclip,
   Pin,
@@ -22,6 +23,7 @@ import {
   Search,
   Settings2,
   Sparkles,
+  Sun,
   Trash2,
   X,
 } from "lucide-react";
@@ -152,6 +154,9 @@ function formatFileSize(size) {
 }
 
 function App() {
+  const [theme, setTheme] = useState(() => (
+    localStorage.getItem("goodnotes-theme") === "dark" ? "dark" : "light"
+  ));
   const [notes, setNotes] = useState([]);
   const [activeView, setActiveView] = useState("all");
   const [activeCategory, setActiveCategory] = useState("");
@@ -184,6 +189,15 @@ function App() {
         : activeView === "archived" ? "Tucked away."
           : "Recently deleted."
   );
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("goodnotes-theme", theme);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute(
+      "content",
+      theme === "dark" ? "#19191f" : "#f8f7f4"
+    );
+  }, [theme]);
 
   const loadNotes = useCallback(async () => {
     setLoading(true);
@@ -444,7 +458,7 @@ function App() {
   };
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-theme={theme}>
       {mobileNavOpen && <button className="nav-scrim" onClick={() => setMobileNavOpen(false)} aria-label="Close navigation" />}
       <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""}`}>
         <a className="brand" href="#" onClick={(event) => event.preventDefault()}>
@@ -505,6 +519,15 @@ function App() {
               <input ref={searchInput} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search notes..." />
               <kbd>⌘ K</kbd>
             </label>
+            <button
+              className="icon-button theme-toggle"
+              onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              aria-pressed={theme === "dark"}
+              title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            >
+              {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
             <span className="top-avatar">O</span>
           </div>
         </header>
