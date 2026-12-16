@@ -16,6 +16,7 @@ The Express API runs on `http://localhost:4000`. To use another API URL, set `VI
 - Create, edit, pin, archive, and delete notes
 - Search notes and organize them into Personal, Work, Ideas, and Journal
 - Choose a color for each note; edits save automatically
+- Attach PDFs and JPEG, PNG, WebP, or GIF images to notes (up to 10 files, 10 MB each); files are stored in MongoDB Atlas GridFS
 - Responsive layout for desktop and mobile
 
 Never commit your `.env` file or share your Atlas connection string.
