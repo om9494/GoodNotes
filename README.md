@@ -13,7 +13,8 @@ The Express API runs on `http://localhost:4000`. To use another API URL, set `VI
 
 ## Features
 
-- Create, edit, pin, archive, and delete notes
+- Create notes from blank, meeting, and daily journal templates
+- Edit, pin, and archive notes; move deleted notes to Trash, restore them, or permanently delete them
 - Search notes and organize them into Personal, Work, Ideas, and Journal
 - Choose a color for each note; edits save automatically
 - Attach PDFs and JPEG, PNG, WebP, or GIF images to notes (up to 10 files, 10 MB each); files are stored in MongoDB Atlas GridFS

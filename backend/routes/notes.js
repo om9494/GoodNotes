@@ -8,6 +8,7 @@ const { detectContentType, safeFilename } = require("../utils/attachments");
 
 const router = express.Router();
 const allowedFields = ["title", "content", "category", "color", "pinned", "archived"];
+const createFields = ["title", "content", "category"];
 const maxAttachmentSize = 10 * 1024 * 1024;
 const maxAttachmentsPerNote = 10;
 const upload = multer({
@@ -21,7 +22,18 @@ function getBucket(req) {
 
 router.get("/", async (req, res, next) => {
   try {
-    const notes = await Note.find().sort({ pinned: -1, updatedAt: -1 }).lean();
+    const notes = await Note.find({ trashed: { $ne: true } })
+      .sort({ pinned: -1, updatedAt: -1 })
+      .lean();
+    res.json(notes);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/trash", async (req, res, next) => {
+  try {
+    const notes = await Note.find({ trashed: true }).sort({ updatedAt: -1 }).lean();
     res.json(notes);
   } catch (error) {
     next(error);
@@ -30,8 +42,25 @@ router.get("/", async (req, res, next) => {
 
 router.post("/", async (req, res, next) => {
   try {
-    const note = await Note.create({});
+    const values = Object.fromEntries(
+      Object.entries(req.body || {}).filter(([field]) => createFields.includes(field))
+    );
+    const note = await Note.create(values);
     res.status(201).json(note);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/:id/restore", async (req, res, next) => {
+  try {
+    const note = await Note.findByIdAndUpdate(
+      req.params.id,
+      { trashed: false },
+      { new: true, runValidators: true }
+    );
+    if (!note) return res.status(404).json({ message: "Note not found." });
+    res.json(note);
   } catch (error) {
     next(error);
   }
@@ -43,6 +72,7 @@ router.post("/:id/attachments", upload.single("file"), async (req, res, next) =>
   try {
     const note = await Note.findById(req.params.id);
     if (!note) return res.status(404).json({ message: "Note not found." });
+    if (note.trashed) return res.status(409).json({ message: "Restore this note before adding attachments." });
     if (note.attachments.length >= maxAttachmentsPerNote) {
       return res.status(400).json({ message: `A note can have up to ${maxAttachmentsPerNote} attachments.` });
     }
@@ -126,6 +156,7 @@ router.delete("/:id/attachments/:attachmentId", async (req, res, next) => {
 
     const note = await Note.findById(req.params.id);
     if (!note) return res.status(404).json({ message: "Note not found." });
+    if (note.trashed) return res.status(409).json({ message: "Restore this note before removing attachments." });
     const index = note.attachments.findIndex(
       (item) => item.fileId.toString() === req.params.attachmentId
     );
@@ -150,11 +181,18 @@ router.delete("/:id/attachments/:attachmentId", async (req, res, next) => {
 
 router.patch("/:id", async (req, res, next) => {
   try {
+    const body = req.body || {};
     const updates = Object.fromEntries(
-      Object.entries(req.body).filter(([field]) => allowedFields.includes(field))
+      Object.entries(body).filter(([field]) => allowedFields.includes(field))
     );
     if (Object.keys(updates).length === 0) {
       return res.status(400).json({ message: "Add at least one valid note field to update." });
+    }
+
+    const existingNote = await Note.findById(req.params.id);
+    if (!existingNote) return res.status(404).json({ message: "Note not found." });
+    if (existingNote.trashed) {
+      return res.status(409).json({ message: "Restore this note before editing it." });
     }
 
     const note = await Note.findByIdAndUpdate(req.params.id, updates, {
@@ -168,10 +206,13 @@ router.patch("/:id", async (req, res, next) => {
   }
 });
 
-router.delete("/:id", async (req, res, next) => {
+router.delete("/:id/permanent", async (req, res, next) => {
   try {
     const note = await Note.findById(req.params.id);
     if (!note) return res.status(404).json({ message: "Note not found." });
+    if (!note.trashed) {
+      return res.status(409).json({ message: "Move the note to Trash before permanently deleting it." });
+    }
     await note.deleteOne();
     try {
       await Promise.all(note.attachments.map((attachment) => getBucket(req).delete(attachment.fileId)));
@@ -182,6 +223,20 @@ router.delete("/:id", async (req, res, next) => {
       });
     }
     res.status(204).end();
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.delete("/:id", async (req, res, next) => {
+  try {
+    const note = await Note.findByIdAndUpdate(
+      req.params.id,
+      { trashed: true },
+      { new: true, runValidators: true }
+    );
+    if (!note) return res.status(404).json({ message: "Note not found." });
+    res.json(note);
   } catch (error) {
     next(error);
   }
