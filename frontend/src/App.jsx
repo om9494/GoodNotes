@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   Clock3,
+  Download,
   FileText,
   Image as ImageIcon,
   Folder,
@@ -16,6 +17,7 @@ import {
   Paperclip,
   Pin,
   Plus,
+  Printer,
   Search,
   Settings2,
   Sparkles,
@@ -58,6 +60,62 @@ function formatDate(value) {
   return date.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
+function exportFilename(title, extension) {
+  const safeTitle = (title.trim() || "Untitled note")
+    .replace(/[<>:"/\\|?*\u0000-\u001F]/g, "-")
+    .replace(/[. ]+$/g, "");
+  return `${safeTitle || "Untitled note"}.${extension}`;
+}
+
+function exportMarkdown(note) {
+  const title = note.title.trim() || "Untitled note";
+  const markdown = `# ${title}\n\n**Category:** ${note.category}\n\n${note.content}\n`;
+  const file = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = exportFilename(note.title, "md");
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportPdf(note) {
+  const printWindow = window.open("", "_blank");
+  if (!printWindow) return false;
+
+  printWindow.opener = null;
+  const printDocument = printWindow.document;
+  printDocument.title = exportFilename(note.title, "pdf");
+
+  const style = printDocument.createElement("style");
+  style.textContent = `
+    @page { margin: 20mm; }
+    body { color: #24242d; font: 12pt/1.6 Arial, sans-serif; }
+    main { max-width: 720px; margin: 0 auto; }
+    h1 { margin: 0 0 8px; font-size: 24pt; }
+    .metadata { margin: 0 0 28px; color: #666; font-size: 10pt; }
+    .content { white-space: pre-wrap; overflow-wrap: anywhere; }
+    @media screen { body { padding: 32px; } }
+  `;
+  printDocument.head.append(style);
+
+  const main = printDocument.createElement("main");
+  const title = printDocument.createElement("h1");
+  title.textContent = note.title.trim() || "Untitled note";
+  const metadata = printDocument.createElement("p");
+  metadata.className = "metadata";
+  metadata.textContent = note.category;
+  const content = printDocument.createElement("div");
+  content.className = "content";
+  content.textContent = note.content;
+  main.append(title, metadata, content);
+  printDocument.body.replaceChildren(main);
+
+  printWindow.focus();
+  printWindow.setTimeout(() => printWindow.print(), 100);
+  return true;
 function formatFileSize(size) {
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
@@ -212,6 +270,19 @@ function App() {
     }
   }
 
+  function downloadNoteMarkdown(note) {
+    exportMarkdown(note);
+    setMenuOpen(false);
+    setError("");
+  }
+
+  function printNoteAsPdf(note) {
+    setMenuOpen(false);
+    if (!exportPdf(note)) {
+      setError("Allow pop-ups to export this note as a PDF.");
+      return;
+    }
+    setError("");
   async function uploadAttachment(event) {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -395,7 +466,11 @@ function App() {
                 <button className="icon-button" onClick={() => updateNote(selectedNote._id, { archived: !selectedNote.archived })} aria-label={selectedNote.archived ? "Unarchive note" : "Archive note"}><Archive size={18} /></button>
                 <div className="menu-wrap">
                   <button className="icon-button" onClick={() => setMenuOpen(!menuOpen)} aria-label="More note actions"><MoreHorizontal size={20} /></button>
-                  {menuOpen && <div className="note-menu"><button className="danger-action" onClick={() => deleteNote(selectedNote)}><Trash2 size={15} /> Delete note</button></div>}
+                  {menuOpen && <div className="note-menu">
+                    <button onClick={() => downloadNoteMarkdown(selectedNote)}><Download size={15} /> Download Markdown</button>
+                    <button onClick={() => printNoteAsPdf(selectedNote)}><Printer size={15} /> Export as PDF</button>
+                    <button className="danger-action" onClick={() => deleteNote(selectedNote)}><Trash2 size={15} /> Delete note</button>
+                  </div>}
                 </div>
                 <button className="icon-button close-editor" onClick={() => setSelectedId(null)} aria-label="Close editor"><X size={19} /></button>
               </div>
