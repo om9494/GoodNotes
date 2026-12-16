@@ -8,11 +8,13 @@ import {
   Clock3,
   Download,
   FileText,
+  Image as ImageIcon,
   Folder,
   Heart,
   Lightbulb,
   Menu,
   MoreHorizontal,
+  Paperclip,
   Pin,
   Plus,
   Printer,
@@ -26,13 +28,18 @@ import {
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:4000";
 const COLORS = ["lavender", "peach", "mint", "blue", "cream"];
 const CATEGORIES = ["Personal", "Work", "Ideas", "Journal"];
+const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024;
+const MAX_ATTACHMENTS = 10;
 
 async function request(path, options = {}) {
   let response;
+  const isFormData = options.body instanceof FormData;
   try {
     response = await fetch(`${API_URL}${path}`, {
       ...options,
-      headers: { "Content-Type": "application/json", ...options.headers },
+      headers: isFormData
+        ? options.headers
+        : { "Content-Type": "application/json", ...options.headers },
     });
   } catch {
     throw new Error("Can't reach the notes API. Start the backend and add your MongoDB Atlas URI to .env.");
@@ -109,6 +116,10 @@ function exportPdf(note) {
   printWindow.focus();
   printWindow.setTimeout(() => printWindow.print(), 100);
   return true;
+function formatFileSize(size) {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function App() {
@@ -121,12 +132,15 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [savingIds, setSavingIds] = useState(() => new Set());
+  const [uploading, setUploading] = useState(false);
+  const [editorError, setEditorError] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const saveTimers = useRef(new Map());
   const pendingUpdates = useRef(new Map());
   const editVersions = useRef(new Map());
   const searchInput = useRef(null);
+  const attachmentInput = useRef(null);
   const selectedNote = notes.find((note) => note._id === selectedId);
 
   const loadNotes = useCallback(async () => {
@@ -212,7 +226,11 @@ function App() {
           body: JSON.stringify(updates),
         });
         if (editVersions.current.get(id) === savingVersion) {
-          setNotes((current) => current.map((note) => (note._id === id ? updated : note)));
+          setNotes((current) =>
+            current.map((note) =>
+              note._id === id ? { ...updated, attachments: note.attachments ?? updated.attachments } : note
+            )
+          );
           setSavingIds((current) => {
             const next = new Set(current);
             next.delete(id);
@@ -265,6 +283,65 @@ function App() {
       return;
     }
     setError("");
+  async function uploadAttachment(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !selectedNote) return;
+
+    const allowedTypes = ["application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif"];
+    if (!allowedTypes.includes(file.type)) {
+      setEditorError("Choose a PDF or a JPEG, PNG, WebP, or GIF image.");
+      return;
+    }
+    if (file.size > MAX_ATTACHMENT_SIZE) {
+      setEditorError("Attachments must be 10 MB or smaller.");
+      return;
+    }
+    if ((selectedNote.attachments?.length || 0) >= MAX_ATTACHMENTS) {
+      setEditorError(`A note can have up to ${MAX_ATTACHMENTS} attachments.`);
+      return;
+    }
+
+    setUploading(true);
+    setEditorError("");
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const updated = await request(`/api/notes/${selectedNote._id}/attachments`, {
+        method: "POST",
+        body,
+      });
+      setNotes((current) =>
+        current.map((note) =>
+          note._id === selectedNote._id
+            ? { ...note, attachments: updated.attachments, updatedAt: updated.updatedAt }
+            : note
+        )
+      );
+    } catch (uploadError) {
+      setEditorError(uploadError.message);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function removeAttachment(attachment) {
+    setEditorError("");
+    try {
+      const updated = await request(
+        `/api/notes/${selectedNote._id}/attachments/${attachment.fileId}`,
+        { method: "DELETE" }
+      );
+      setNotes((current) =>
+        current.map((note) =>
+          note._id === selectedNote._id
+            ? { ...note, attachments: updated.attachments, updatedAt: updated.updatedAt }
+            : note
+        )
+      );
+    } catch (removeError) {
+      setEditorError(removeError.message);
+    }
   }
 
   const setView = (view) => {
@@ -362,7 +439,7 @@ function App() {
                   <div className="card-topline"><span className={`card-category category-${note.category.toLowerCase()}`}>{note.category}</span>{note.pinned && <Pin size={14} className="pin-icon" fill="currentColor" />}</div>
                   <h2>{note.title || "Untitled note"}</h2>
                   <p className="card-excerpt">{note.content || "A blank page is full of possibilities..."}</p>
-                  <div className="card-footer"><span>{formatDate(note.updatedAt)}</span><MoreHorizontal size={18} aria-hidden="true" /></div>
+                  <div className="card-footer"><span>{formatDate(note.updatedAt)}</span><span className="card-footer-end">{note.attachments?.length > 0 && <span className="attachment-count"><Paperclip size={12} /> {note.attachments.length}</span>}<MoreHorizontal size={18} aria-hidden="true" /></span></div>
                 </article>
               ))}
               <button className="add-card" onClick={createNote}><span className="add-card-icon"><Plus size={20} /></span><strong>Start a new thought</strong><span>Make a little room for an idea.</span></button>
@@ -405,6 +482,44 @@ function App() {
             <div className="editor-writing">
               <input className="title-input" value={selectedNote.title} onChange={(event) => updateNote(selectedNote._id, { title: event.target.value })} placeholder="Give your note a title..." maxLength={160} autoFocus />
               <textarea className="content-input" value={selectedNote.content} onChange={(event) => updateNote(selectedNote._id, { content: event.target.value })} placeholder={"Start writing...\n\nEvery big thing starts with a little thought."} maxLength={20000} />
+              <section className="attachments-section" aria-label="Note attachments">
+                <div className="attachments-heading">
+                  <span><Paperclip size={14} /> Attachments <span className="attachment-total">{selectedNote.attachments?.length || 0}</span></span>
+                  <button
+                    className="attach-button"
+                    onClick={() => attachmentInput.current?.click()}
+                    disabled={uploading || (selectedNote.attachments?.length || 0) >= MAX_ATTACHMENTS}
+                  >
+                    <Plus size={14} /> {uploading ? "Uploading…" : "Add file"}
+                  </button>
+                  <input
+                    ref={attachmentInput}
+                    className="attachment-input"
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,application/pdf,image/jpeg,image/png,image/webp,image/gif"
+                    onChange={uploadAttachment}
+                  />
+                </div>
+                {editorError && <p className="editor-error" role="alert">{editorError}</p>}
+                {!!selectedNote.attachments?.length && (
+                  <div className="attachments-grid">
+                    {selectedNote.attachments.map((attachment) => {
+                      const url = `${API_URL}/api/notes/${selectedNote._id}/attachments/${attachment.fileId}`;
+                      const isImage = attachment.contentType.startsWith("image/");
+                      return (
+                        <div className="attachment-item" key={attachment.fileId}>
+                          <a className="attachment-card" href={url} target="_blank" rel="noreferrer">
+                            {isImage ? <img src={url} alt="" loading="lazy" /> : <span className="pdf-preview"><FileText size={20} /><small>PDF</small></span>}
+                            <span className="attachment-copy"><strong title={attachment.filename}>{attachment.filename}</strong><small>{formatFileSize(attachment.size)}</small></span>
+                          </a>
+                          <button className="remove-attachment" onClick={() => removeAttachment(attachment)} aria-label={`Remove ${attachment.filename}`}><X size={14} /></button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <p className="attachment-hint">PDFs and photos · up to 10 MB each</p>
+              </section>
               <div className="editor-bottom">
                 <div className="color-picker" aria-label="Note color">{COLORS.map((color) => <button key={color} className={`color-swatch swatch-${color} ${selectedNote.color === color ? "selected" : ""}`} aria-label={`${color} note color`} onClick={() => updateNote(selectedNote._id, { color })} />)}</div>
                 <span>{selectedNote.content.length} characters</span>

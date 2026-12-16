@@ -1,5 +1,20 @@
 const mongoose = require("mongoose");
 
+const attachmentSchema = new mongoose.Schema(
+  {
+    fileId: { type: mongoose.Schema.Types.ObjectId, required: true },
+    filename: { type: String, required: true, trim: true, maxlength: 255 },
+    contentType: {
+      type: String,
+      enum: ["application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif"],
+      required: true,
+    },
+    size: { type: Number, required: true, min: 1, max: 10 * 1024 * 1024 },
+    uploadedAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
 const noteSchema = new mongoose.Schema(
   {
     title: { type: String, trim: true, maxlength: 160, default: "" },
@@ -12,6 +27,7 @@ const noteSchema = new mongoose.Schema(
     },
     pinned: { type: Boolean, default: false },
     archived: { type: Boolean, default: false },
+    attachments: { type: [attachmentSchema], default: [] },
   },
   { timestamps: true }
 );

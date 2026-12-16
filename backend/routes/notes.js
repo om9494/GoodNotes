@@ -1,8 +1,23 @@
 const express = require("express");
+const mongoose = require("mongoose");
+const multer = require("multer");
+const { Readable } = require("node:stream");
+const { pipeline } = require("node:stream/promises");
 const Note = require("../models/Note");
+const { detectContentType, safeFilename } = require("../utils/attachments");
 
 const router = express.Router();
 const allowedFields = ["title", "content", "category", "color", "pinned", "archived"];
+const maxAttachmentSize = 10 * 1024 * 1024;
+const maxAttachmentsPerNote = 10;
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: maxAttachmentSize, files: 1 },
+});
+
+function getBucket(req) {
+  return req.app.locals.attachmentsBucket;
+}
 
 router.get("/", async (req, res, next) => {
   try {
@@ -17,6 +32,117 @@ router.post("/", async (req, res, next) => {
   try {
     const note = await Note.create({});
     res.status(201).json(note);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/:id/attachments", upload.single("file"), async (req, res, next) => {
+  let uploadedFileId;
+  const bucket = getBucket(req);
+  try {
+    const note = await Note.findById(req.params.id);
+    if (!note) return res.status(404).json({ message: "Note not found." });
+    if (note.attachments.length >= maxAttachmentsPerNote) {
+      return res.status(400).json({ message: `A note can have up to ${maxAttachmentsPerNote} attachments.` });
+    }
+    if (!req.file) return res.status(400).json({ message: "Choose a PDF or photo to attach." });
+
+    const contentType = detectContentType(req.file.buffer);
+    if (!contentType) {
+      return res.status(415).json({ message: "Only PDF, JPEG, PNG, WebP, and GIF files are supported." });
+    }
+
+    const filename = safeFilename(req.file.originalname);
+    const uploadStream = bucket.openUploadStream(filename, { contentType });
+    uploadedFileId = uploadStream.id;
+    try {
+      await pipeline(Readable.from([req.file.buffer]), uploadStream);
+    } catch (error) {
+      try {
+        await bucket.delete(uploadedFileId);
+      } catch (cleanupError) {
+        console.error("Could not clean up an incomplete attachment upload:", cleanupError);
+      }
+      uploadedFileId = null;
+      throw error;
+    }
+
+    note.attachments.push({
+      fileId: uploadedFileId,
+      filename,
+      contentType,
+      size: req.file.size,
+    });
+    await note.save();
+    res.status(201).json(note);
+  } catch (error) {
+    if (uploadedFileId) {
+      try {
+        await bucket.delete(uploadedFileId);
+      } catch (cleanupError) {
+        console.error("Could not clean up an incomplete attachment upload:", cleanupError);
+      }
+    }
+    next(error);
+  }
+});
+
+router.get("/:id/attachments/:attachmentId", async (req, res, next) => {
+  try {
+    if (!/^[\da-f]{24}$/i.test(req.params.attachmentId)) {
+      return res.status(400).json({ message: "Invalid attachment ID." });
+    }
+
+    const note = await Note.findById(req.params.id).lean();
+    if (!note) return res.status(404).json({ message: "Note not found." });
+    const attachment = note.attachments.find(
+      (item) => item.fileId.toString() === req.params.attachmentId
+    );
+    if (!attachment) return res.status(404).json({ message: "Attachment not found." });
+
+    const fileId = new mongoose.Types.ObjectId(req.params.attachmentId);
+    const file = await getBucket(req).find({ _id: fileId }).next();
+    if (!file) return res.status(404).json({ message: "Attachment file not found." });
+
+    res.set({
+      "Content-Type": attachment.contentType,
+      "Content-Length": String(attachment.size),
+      "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(attachment.filename)}`,
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, max-age=3600",
+    });
+    getBucket(req).openDownloadStream(fileId).on("error", next).pipe(res);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.delete("/:id/attachments/:attachmentId", async (req, res, next) => {
+  try {
+    if (!/^[\da-f]{24}$/i.test(req.params.attachmentId)) {
+      return res.status(400).json({ message: "Invalid attachment ID." });
+    }
+
+    const note = await Note.findById(req.params.id);
+    if (!note) return res.status(404).json({ message: "Note not found." });
+    const index = note.attachments.findIndex(
+      (item) => item.fileId.toString() === req.params.attachmentId
+    );
+    if (index === -1) return res.status(404).json({ message: "Attachment not found." });
+
+    const [attachment] = note.attachments.splice(index, 1);
+    await note.save();
+    try {
+      await getBucket(req).delete(attachment.fileId);
+    } catch (error) {
+      console.error("Could not remove the attachment file from GridFS:", error);
+      return res.status(500).json({
+        message: "The attachment was removed from the note, but its stored file could not be deleted.",
+      });
+    }
+
+    res.json(note);
   } catch (error) {
     next(error);
   }
@@ -44,8 +170,17 @@ router.patch("/:id", async (req, res, next) => {
 
 router.delete("/:id", async (req, res, next) => {
   try {
-    const note = await Note.findByIdAndDelete(req.params.id);
+    const note = await Note.findById(req.params.id);
     if (!note) return res.status(404).json({ message: "Note not found." });
+    await note.deleteOne();
+    try {
+      await Promise.all(note.attachments.map((attachment) => getBucket(req).delete(attachment.fileId)));
+    } catch (error) {
+      console.error("Could not remove one or more attachment files from GridFS:", error);
+      return res.status(500).json({
+        message: "The note was deleted, but one or more stored attachment files could not be removed.",
+      });
+    }
     res.status(204).end();
   } catch (error) {
     next(error);
