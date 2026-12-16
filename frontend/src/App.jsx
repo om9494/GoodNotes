@@ -116,6 +116,8 @@ function exportPdf(note) {
   printWindow.focus();
   printWindow.setTimeout(() => printWindow.print(), 100);
   return true;
+}
+
 function formatFileSize(size) {
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
@@ -283,6 +285,8 @@ function App() {
       return;
     }
     setError("");
+  }
+
   async function uploadAttachment(event) {
     const file = event.target.files?.[0];
     event.target.value = "";
